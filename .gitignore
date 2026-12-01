@@ -12,3 +12,35 @@ coverage.out
 .idea/
 .vscode/
 .DS_Store
+# Environment files
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Local secrets and configuration
+secrets/
+*.pem
+*.key
+*.crt
+
+# Local development files
+*.log
+*.pid
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+
+# Build artifacts
+bin/
+dist/
+build/
+coverage.out
+
+# Private/local project files
+sample.jpg
+sample.txt
+docs/context.md
