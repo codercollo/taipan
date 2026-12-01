@@ -1,0 +1,103 @@
+
+services:
+  postgres-dev:
+    image: postgres:16-alpine
+    container_name: taipan-postgres-dev
+    environment:
+      POSTGRES_DB: taipan_dev
+      POSTGRES_USER: taipan
+      POSTGRES_PASSWORD: dev_only_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - taipan_dev_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taipan -d taipan_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    # MinIO CE images are no longer anonymously pullable. RustFS is S3-compatible
+    # and preserves the local API/console ports used by the dev stack.
+    image: rustfs/rustfs:latest
+    container_name: taipan-minio-dev
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: taipan
+      RUSTFS_SECRET_KEY: dev_only_minio_password
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - taipan_dev_minio:/data
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        DEVTOOLS: "true"
+    command: ["--role=api"]
+    environment:
+      APP_ENV: dev
+      DATABASE_URL: postgres://taipan:dev_only_password@postgres-dev:5432/taipan_dev?sslmode=disable
+      MINIO_ENDPOINT: minio:9000
+      BLOB_PROVIDER: s3
+      BLOB_ENDPOINT: minio:9000
+      BLOB_PUBLIC_ENDPOINT: http://host.docker.internal:9000
+      BLOB_BUCKET: taipan-dev
+      BLOB_ACCESS_KEY: taipan
+      BLOB_SECRET_KEY: dev_only_minio_password
+      DEVTOOLS_ENABLED: "true"
+      LEDGER_CLEARING_ACCOUNT_ID: ${LEDGER_CLEARING_ACCOUNT_ID:-1001}
+      LEDGER_CREATOR_ACCOUNT_ID: ${LEDGER_CREATOR_ACCOUNT_ID:-1002}
+      LEDGER_REVENUE_ACCOUNT_ID: ${LEDGER_REVENUE_ACCOUNT_ID:-1003}
+      TAIPAN_FEE_BPS: ${TAIPAN_FEE_BPS:-400}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-http://telegram-bot-api:8081}
+      TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+    depends_on:
+      postgres-dev:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        DEVTOOLS: "true"
+    command: ["--role=worker"]
+    environment:
+      APP_ENV: dev
+      DATABASE_URL: postgres://taipan:dev_only_password@postgres-dev:5432/taipan_dev?sslmode=disable
+      MINIO_ENDPOINT: minio:9000
+      BLOB_PROVIDER: s3
+      BLOB_ENDPOINT: minio:9000
+      BLOB_PUBLIC_ENDPOINT: http://host.docker.internal:9000
+      BLOB_BUCKET: taipan-dev
+      BLOB_ACCESS_KEY: taipan
+      BLOB_SECRET_KEY: dev_only_minio_password
+      DEVTOOLS_ENABLED: "true"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-http://telegram-bot-api:8081}
+      TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+    depends_on:
+      postgres-dev:
+        condition: service_healthy
+
+volumes:
+  taipan_dev_pg:
+  taipan_dev_minio:
+

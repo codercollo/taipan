@@ -1,0 +1,2 @@
+-- Rollback migration: 002_ledger
+-- TODO: Add rollback SQL in reverse dependency order.

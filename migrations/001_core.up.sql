@@ -1,0 +1,9 @@
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE tenants (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE plans (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL UNIQUE, monthly_fee_minor bigint NOT NULL CHECK (monthly_fee_minor >= 0), fee_bps integer NOT NULL CHECK (fee_bps BETWEEN 0 AND 10000), limits jsonb NOT NULL DEFAULT '{}', active boolean NOT NULL DEFAULT true);
+CREATE TABLE tenant_plans (tenant_id uuid PRIMARY KEY REFERENCES tenants(id), plan_id uuid NOT NULL REFERENCES plans(id), status text NOT NULL, current_period_end timestamptz, grace_until timestamptz);
+CREATE TABLE viewers (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id), external_ref text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (tenant_id, external_ref));
+CREATE TABLE payments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id), viewer_id uuid REFERENCES viewers(id), provider text NOT NULL, provider_ref text NOT NULL UNIQUE, status text NOT NULL, amount_minor bigint NOT NULL CHECK (amount_minor > 0), currency char(3) NOT NULL, ledger_txn_id uuid, price_snapshot jsonb NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE payouts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id), provider text NOT NULL, provider_ref text UNIQUE, status text NOT NULL, amount_minor bigint NOT NULL CHECK (amount_minor > 0), destination_id text NOT NULL, ledger_txn_id uuid, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE outbox (id bigserial PRIMARY KEY, tenant_id uuid REFERENCES tenants(id), topic text NOT NULL, payload jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), processed_at timestamptz);

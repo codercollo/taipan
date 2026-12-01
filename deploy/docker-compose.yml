@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-taipan}
+      POSTGRES_USER: ${POSTGRES_USER:-taipan}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - taipan_pg:/var/lib/postgresql/data
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    command: ["--role=api"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-taipan}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-taipan}?sslmode=disable
+    depends_on: [postgres]
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    command: ["--role=worker"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-taipan}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-taipan}?sslmode=disable
+    depends_on: [postgres]
+
+  telegram-bot-api:
+    image: aiogram/telegram-bot-api:latest
+    restart: unless-stopped
+    environment:
+      TELEGRAM_LOCAL: "true"
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?set TELEGRAM_API_ID}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?set TELEGRAM_API_HASH}
+    volumes:
+      - taipan_telegram_api:/var/lib/telegram-bot-api
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - taipan_caddy_data:/data
+      - taipan_caddy_config:/config
+    depends_on: [app]
+
+volumes:
+  taipan_pg:
+  taipan_telegram_api:
+  taipan_caddy_data:
+  taipan_caddy_config:

@@ -1,0 +1,2 @@
+-- Rollback migration: 001_core
+-- TODO: Add rollback SQL in reverse dependency order.

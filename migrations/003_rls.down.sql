@@ -1,0 +1,2 @@
+-- Rollback migration: 003_rls
+-- TODO: Add rollback SQL in reverse dependency order.

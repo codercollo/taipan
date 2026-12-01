@@ -1,0 +1,14 @@
+.env
+bin/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+coverage.out
+.gocache/
+.gomodcache/
+.idea/
+.vscode/
+.DS_Store

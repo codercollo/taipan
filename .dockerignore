@@ -1,0 +1,11 @@
+.git
+.gocache
+.gomodcache
+var
+bin
+*.exe
+*.test
+*.log
+.env
+.env.*
+tests/fixtures

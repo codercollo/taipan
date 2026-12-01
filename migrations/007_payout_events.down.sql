@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS payout_events;
+ALTER TABLE payouts DROP COLUMN IF EXISTS currency;
