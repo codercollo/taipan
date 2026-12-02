@@ -24,6 +24,12 @@ type BillingService struct {
 	clock    func() time.Time
 	accounts SettlementAccounts
 	feeBPS   int64
+	pricing  domain.PricingRepository
+}
+
+func (s *BillingService) WithPricingRepository(r domain.PricingRepository) *BillingService {
+	s.pricing = r
+	return s
 }
 
 type SettlementAccounts struct {
@@ -45,6 +51,12 @@ func (s *BillingService) Collect(ctx context.Context, payment domain.Payment, re
 		return domain.Payment{}, fmt.Errorf("positive amount and currency are required")
 	}
 	payment.AmountMinor, payment.Currency, payment.Status = req.AmountMinor, req.Currency, domain.PaymentQueued
+	if req.Provider == "" {
+		req.Provider = payment.Provider
+	}
+	if payment.PriceSnapshot == nil {
+		payment.PriceSnapshot = map[string]any{"price_minor": req.AmountMinor, "currency": req.Currency, "fee_bps": s.feeBPS, "plan_id": ""}
+	}
 	// payments.provider_ref is non-null and unique; reserve a deterministic
 	// placeholder until the provider returns its real reference.
 	if payment.ProviderReference == "" {
@@ -53,6 +65,11 @@ func (s *BillingService) Collect(ctx context.Context, payment domain.Payment, re
 	created, err := s.payments.Create(ctx, payment)
 	if err != nil {
 		return domain.Payment{}, err
+	}
+	if payment.CouponID != "" && s.pricing != nil {
+		if _, err := s.pricing.RedeemCoupon(ctx, payment.CouponID, created.ID, payment.ViewerID, req.AmountMinor, s.clock().UTC()); err != nil {
+			return created, err
+		}
 	}
 	ref, err := s.provider.Collect(ctx, req)
 	if err != nil {
@@ -73,7 +90,7 @@ func (s *BillingService) Confirm(ctx context.Context, event domain.PaymentEvent)
 	if p.Status == domain.PaymentSuccess || p.Status == domain.PaymentFailed {
 		return p, nil
 	}
-	ref := domain.ProviderReference{Reference: p.ProviderReference, CheckoutRequestID: p.CheckoutRequestID}
+	ref := domain.ProviderReference{Provider: p.Provider, Reference: p.ProviderReference, CheckoutRequestID: p.CheckoutRequestID}
 	status, err := s.provider.Status(ctx, ref)
 	if err != nil {
 		return p, err
@@ -107,7 +124,13 @@ func (s *BillingService) Confirm(ctx context.Context, event domain.PaymentEvent)
 		return p, err
 	}
 	if s.outbox != nil {
-		if err := s.outbox.Publish(ctx, p.TenantID, "payment.settled", map[string]any{"payment_id": p.ID, "viewer_id": p.ViewerID, "ledger_txn_id": txn.ID}); err != nil {
+		event := map[string]any{"payment_id": p.ID, "viewer_id": p.ViewerID, "ledger_txn_id": txn.ID}
+		for _, key := range []string{"chat_id", "bot_id", "asset_id", "scope", "post_id"} {
+			if value, ok := p.PriceSnapshot[key]; ok {
+				event[key] = value
+			}
+		}
+		if err := s.outbox.Publish(ctx, p.TenantID, "payment.settled", event); err != nil {
 			return p, err
 		}
 	}

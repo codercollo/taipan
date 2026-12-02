@@ -2,6 +2,8 @@ package bot
 
 import (
 	"context"
+	"fmt"
+	"github.com/codercollo/taipan/internal/domain"
 	"testing"
 )
 
@@ -9,6 +11,28 @@ type fakeMessenger struct {
 	sent, edited, answered int
 	text                   string
 	keyboard               Keyboard
+}
+
+type fakeSessions struct{ values map[string]domain.BotSession }
+
+func (s *fakeSessions) key(bot string, chat int64) string { return fmt.Sprintf("%s/%d", bot, chat) }
+func (s *fakeSessions) Get(_ context.Context, bot string, chat int64) (domain.BotSession, error) {
+	v, ok := s.values[s.key(bot, chat)]
+	if !ok {
+		return domain.BotSession{}, fmt.Errorf("not found")
+	}
+	return v, nil
+}
+func (s *fakeSessions) Upsert(_ context.Context, v domain.BotSession) error {
+	if s.values == nil {
+		s.values = map[string]domain.BotSession{}
+	}
+	s.values[s.key(v.BotID, v.ChatID)] = v
+	return nil
+}
+func (s *fakeSessions) Clear(_ context.Context, bot string, chat int64) error {
+	delete(s.values, s.key(bot, chat))
+	return nil
 }
 
 func (f *fakeMessenger) SendMessage(_ context.Context, _ int64, text string, keyboard Keyboard) error {
@@ -61,5 +85,39 @@ func TestDispatcherAcknowledgesAndEditsCallback(t *testing.T) {
 	}
 	if m.answered != 1 || m.edited != 1 || m.sent != 0 || m.text == "" {
 		t.Fatalf("answered=%d edited=%d sent=%d", m.answered, m.edited, m.sent)
+	}
+}
+
+func TestDeepLinksAndCheckoutActions(t *testing.T) {
+	if got := ParseDeepLink("post_abc"); got.Kind != "post" || got.Value != "abc" {
+		t.Fatalf("deep link=%+v", got)
+	}
+	if got := Normalize("", "checkout:nowpayments", ""); got != IntentCheckout {
+		t.Fatalf("intent=%q", got)
+	}
+	m := &fakeMessenger{}
+	if err := (Dispatcher{Messenger: m}).Handle(context.Background(), Event{ChatID: 42, StartPayload: "post_abc"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.keyboard) != 2 || m.keyboard[1][1].Data != "checkout:nowpayments" {
+		t.Fatalf("keyboard=%v", m.keyboard)
+	}
+}
+
+func TestDispatcherPersistsCheckoutAndConnectSteps(t *testing.T) {
+	sessions := &fakeSessions{}
+	m := &fakeMessenger{}
+	d := Dispatcher{Messenger: m, Sessions: sessions}
+	if err := d.Handle(context.Background(), Event{BotID: "master", ChatID: 9, CallbackData: "connect_bot"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := sessions.Get(context.Background(), "master", 9); got.Step != "connect_bot_token" {
+		t.Fatalf("session=%+v", got)
+	}
+	if err := d.Handle(context.Background(), Event{BotID: "master", ChatID: 9, CallbackData: "checkout:payhero"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := sessions.Get(context.Background(), "master", 9); got.Step != "checkout_phone_or_invoice" {
+		t.Fatalf("session=%+v", got)
 	}
 }

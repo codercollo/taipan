@@ -3,6 +3,7 @@ package domain
 import "context"
 
 type CollectRequest struct {
+	Provider          string
 	AmountMinor       int64
 	Currency          string
 	PhoneNumber       string
@@ -11,6 +12,7 @@ type CollectRequest struct {
 }
 
 type ProviderReference struct {
+	Provider          string
 	Reference         string
 	CheckoutRequestID string
 }
@@ -35,6 +37,8 @@ type Payment struct {
 	AmountMinor       int64
 	Currency          string
 	LedgerTxnID       string
+	PriceSnapshot     map[string]any
+	CouponID          string
 }
 
 type PaymentEvent struct {

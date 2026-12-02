@@ -16,10 +16,20 @@ type EntitlementChecker interface {
 }
 
 type ContentDeliveryService struct {
-	assets AssetLookup
-	access EntitlementChecker
+	assets     AssetLookup
+	access     EntitlementChecker
+	deliveries interface {
+		RecordDelivery(context.Context, domain.Delivery) error
+	}
 	signer domain.BlobSigner
 	clock  func() time.Time
+}
+
+func (s *ContentDeliveryService) WithDeliveryRecorder(r interface {
+	RecordDelivery(context.Context, domain.Delivery) error
+}) *ContentDeliveryService {
+	s.deliveries = r
+	return s
 }
 
 func NewContentDeliveryService(a AssetLookup, e EntitlementChecker, s domain.BlobSigner, now func() time.Time) *ContentDeliveryService {
@@ -51,5 +61,14 @@ func (s *ContentDeliveryService) URL(ctx context.Context, assetID, viewerID stri
 	if preview && a.PreviewKey != "" {
 		key = a.PreviewKey
 	}
-	return s.signer.SignedURL(ctx, key, 5*time.Minute)
+	url, err := s.signer.SignedURL(ctx, key, 5*time.Minute)
+	if err != nil {
+		return "", err
+	}
+	if s.deliveries != nil {
+		if err := s.deliveries.RecordDelivery(ctx, domain.Delivery{TenantID: a.TenantID, ViewerID: viewerID, AssetID: assetID, DeliveredAt: s.clock().UTC()}); err != nil {
+			return "", err
+		}
+	}
+	return url, nil
 }

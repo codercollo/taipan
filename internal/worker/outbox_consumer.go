@@ -5,13 +5,23 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
+
+	"github.com/codercollo/taipan/internal/platform/logger"
+	"github.com/codercollo/taipan/internal/transport/bot"
 )
 
 type OutboxConsumer struct {
-	DB              *sql.DB
-	Clock           func() time.Time
-	EntitlementDays int
+	DB               *sql.DB
+	Clock            func() time.Time
+	EntitlementDays  int
+	ResolveMessenger func(context.Context, string) (bot.Messenger, string, error)
+}
+
+func (c *OutboxConsumer) WithTelegramResolver(r func(context.Context, string) (bot.Messenger, string, error)) *OutboxConsumer {
+	c.ResolveMessenger = r
+	return c
 }
 
 func NewOutboxConsumer(db *sql.DB, clock func() time.Time) *OutboxConsumer {
@@ -37,12 +47,16 @@ func (c *OutboxConsumer) ProcessOne(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	logger.FromContext(ctx).Info("outbox job claimed", "event_id", id, "topic", topic)
 	if topic == "payment.settled" {
 		var e struct {
 			PaymentID string `json:"payment_id"`
 			ViewerID  string `json:"viewer_id"`
 			TenantID  string `json:"tenant_id"`
 			Scope     string `json:"scope"`
+			ChatID    int64  `json:"chat_id"`
+			BotID     string `json:"bot_id"`
+			AssetID   string `json:"asset_id"`
 		}
 		if err = json.Unmarshal(payload, &e); err != nil {
 			return false, err
@@ -52,6 +66,23 @@ func (c *OutboxConsumer) ProcessOne(ctx context.Context) (bool, error) {
 		}
 		if e.Scope == "" {
 			e.Scope = "subscription"
+		}
+		var snapshot []byte
+		_ = tx.QueryRowContext(ctx, `SELECT price_snapshot FROM payments WHERE id=$1`, e.PaymentID).Scan(&snapshot)
+		var meta struct {
+			ChatID  int64  `json:"chat_id"`
+			BotID   string `json:"bot_id"`
+			AssetID string `json:"asset_id"`
+		}
+		_ = json.Unmarshal(snapshot, &meta)
+		if e.ChatID == 0 {
+			e.ChatID = meta.ChatID
+		}
+		if e.BotID == "" {
+			e.BotID = meta.BotID
+		}
+		if e.AssetID == "" {
+			e.AssetID = meta.AssetID
 		}
 		if e.TenantID == "" {
 			err = tx.QueryRowContext(ctx, `SELECT tenant_id::text FROM payments WHERE id=$1`, e.PaymentID).Scan(&e.TenantID)
@@ -89,7 +120,82 @@ func (c *OutboxConsumer) ProcessOne(ctx context.Context) (bool, error) {
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
+	if topic == "payment.settled" {
+		logger.FromContext(ctx).Info("payment entitlement granted", "event_id", id, "outcome", "entitlement_created")
+		if err := c.deliverSettled(ctx, payload); err != nil {
+			logger.FromContext(ctx).Warn("settled content delivery unavailable", "event_id", id, "error", err)
+		}
+	}
+	logger.FromContext(ctx).Info("outbox job completed", "event_id", id, "topic", topic, "outcome", "success", slog.Bool("processed", true))
 	return true, nil
+}
+
+func (c *OutboxConsumer) deliverSettled(ctx context.Context, payload []byte) error {
+	if c.ResolveMessenger == nil {
+		return nil
+	}
+	var event struct {
+		PaymentID, ViewerID string
+		ChatID              int64 `json:"chat_id"`
+		BotID, AssetID      string
+	}
+	if err := json.Unmarshal(payload, &event); err != nil {
+		return err
+	}
+	var snapshot []byte
+	if err := c.DB.QueryRowContext(ctx, `SELECT price_snapshot FROM payments WHERE id=$1`, event.PaymentID).Scan(&snapshot); err != nil {
+		return err
+	}
+	var meta struct {
+		ChatID  int64  `json:"chat_id"`
+		BotID   string `json:"bot_id"`
+		AssetID string `json:"asset_id"`
+	}
+	_ = json.Unmarshal(snapshot, &meta)
+	if event.ChatID == 0 {
+		event.ChatID = meta.ChatID
+	}
+	if event.BotID == "" {
+		event.BotID = meta.BotID
+	}
+	if event.AssetID == "" {
+		event.AssetID = meta.AssetID
+	}
+	if event.ChatID == 0 || event.BotID == "" || event.AssetID == "" {
+		return nil
+	}
+	var fileID, contentType string
+	if err := c.DB.QueryRowContext(ctx, `SELECT COALESCE(telegram_file_id,''),content_type FROM assets WHERE id=$1`, event.AssetID).Scan(&fileID, &contentType); err != nil {
+		return err
+	}
+	if fileID == "" {
+		return nil
+	}
+	messenger, _, err := c.ResolveMessenger(ctx, event.BotID)
+	if err != nil {
+		return err
+	}
+	media, ok := messenger.(bot.MediaMessenger)
+	if !ok {
+		return fmt.Errorf("telegram messenger does not support media")
+	}
+	var sendErr error
+	switch {
+	case contentType == "image/jpeg" || contentType == "image/png":
+		sendErr = media.SendPhoto(ctx, event.ChatID, fileID, "Unlocked content", nil, true)
+	case len(contentType) >= 6 && contentType[:6] == "video/":
+		sendErr = media.SendVideo(ctx, event.ChatID, fileID, "Unlocked content", nil, true)
+	default:
+		sendErr = media.SendDocument(ctx, event.ChatID, fileID, "Unlocked content", nil, true)
+	}
+	if sendErr != nil {
+		return sendErr
+	}
+	var tenantID string
+	if err := c.DB.QueryRowContext(ctx, `SELECT tenant_id::text FROM assets WHERE id=$1`, event.AssetID).Scan(&tenantID); err == nil {
+		_, _ = c.DB.ExecContext(ctx, `INSERT INTO deliveries(tenant_id,viewer_id,asset_id,delivered_at) VALUES($1,$2,$3,$4)`, tenantID, event.ViewerID, event.AssetID, c.Clock().UTC())
+	}
+	return nil
 }
 
 func (c *OutboxConsumer) Run(ctx context.Context) error {

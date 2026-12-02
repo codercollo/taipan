@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/codercollo/taipan/internal/domain"
+	"github.com/codercollo/taipan/internal/platform/logger"
 )
 
 // AssetProcessor verifies the archive copy before making an upload deliverable.
@@ -45,6 +47,7 @@ func (p *AssetProcessor) ProcessOne(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	logger.FromContext(ctx).Info("asset job claimed", "job_id", jobID, "asset_id", assetID)
 	if _, err = tx.ExecContext(ctx, `UPDATE asset_jobs SET status='PROCESSING', attempts=attempts+1, started_at=now(), last_error='' WHERE id=$1`, jobID); err != nil {
 		return false, err
 	}
@@ -81,6 +84,7 @@ func (p *AssetProcessor) ProcessOne(ctx context.Context) (bool, error) {
 	}
 
 	if err != nil {
+		logger.FromContext(ctx).Error("asset job failed", "job_id", jobID, "asset_id", assetID, "outcome", "failure", slog.String("error", err.Error()))
 		_, updateErr := p.DB.ExecContext(ctx, `UPDATE asset_jobs SET status=CASE WHEN attempts >= 5 THEN 'FAILED' ELSE 'QUEUED' END, last_error=$2 WHERE id=$1`, jobID, err.Error())
 		return true, updateErr
 	}
@@ -96,6 +100,9 @@ func (p *AssetProcessor) ProcessOne(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	_, err = p.DB.ExecContext(ctx, `UPDATE asset_jobs SET status='COMPLETE', completed_at=now() WHERE id=$1`, jobID)
+	if err == nil {
+		logger.FromContext(ctx).Info("asset job completed", "job_id", jobID, "asset_id", assetID, "outcome", "success")
+	}
 	return true, err
 }
 

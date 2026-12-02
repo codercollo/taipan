@@ -71,3 +71,32 @@ func TestBotAPISurfacesSendMessageFailure(t *testing.T) {
 		t.Fatal("expected sendMessage error")
 	}
 }
+
+func TestBotAPIMediaAndBotProvisioning(t *testing.T) {
+	seen := map[string]bool{}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen[r.URL.Path] = true
+		if r.URL.Path == "/botTOKEN/getMe" {
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"id":9,"username":"taipan_bot"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer s.Close()
+	b := BotAPI{BaseURL: s.URL, Token: "TOKEN", Client: s.Client()}
+	identity, err := b.GetMe(context.Background())
+	if err != nil || identity.Username != "taipan_bot" {
+		t.Fatalf("identity=%+v err=%v", identity, err)
+	}
+	if err = b.SetWebhook(context.Background(), "https://example/webhook", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.SendPhoto(context.Background(), 42, "file", "caption", bot.Keyboard{{{Text: "Buy", Data: "buy"}}}, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/botTOKEN/getMe", "/botTOKEN/setWebhook", "/botTOKEN/sendPhoto"} {
+		if !seen[path] {
+			t.Errorf("missing %s", path)
+		}
+	}
+}

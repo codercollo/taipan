@@ -3,10 +3,21 @@ package http
 import (
 	"context"
 	"github.com/codercollo/taipan/internal/transport/bot"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+type resolvingMessenger struct {
+	telegramMessenger
+	secret   string
+	selected *telegramMessenger
+}
+
+func (r resolvingMessenger) ResolveMessenger(context.Context, string) (bot.Messenger, string, error) {
+	return r.selected, r.secret, nil
+}
 
 type telegramMessenger struct{ calls int }
 
@@ -54,5 +65,26 @@ func TestTelegramWebhookRoutesDeepLinkAndCallback(t *testing.T) {
 	TelegramWebhookHandler(nil, "", m)(w, httptest.NewRequest("POST", "/webhooks/telegram/123", strings.NewReader(callback)))
 	if w.Code != 200 {
 		t.Fatalf("callback status=%d", w.Code)
+	}
+}
+
+func TestTelegramWebhookUsesPerBotResolverAndSecret(t *testing.T) {
+	m := &telegramMessenger{}
+	r := resolvingMessenger{secret: "bot-secret", selected: m}
+	payload := `{"message":{"chat":{"id":4},"text":"/start"}}`
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/webhooks/telegram/bot-a", strings.NewReader(payload))
+	req.SetPathValue("bot_id", "bot-a")
+	TelegramWebhookHandler(nil, "fallback", &r)(w, req)
+	if w.Code != http.StatusUnauthorized || m.calls != 0 {
+		t.Fatalf("status=%d calls=%d", w.Code, m.calls)
+	}
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "/webhooks/telegram/bot-a", strings.NewReader(payload))
+	req.SetPathValue("bot_id", "bot-a")
+	req.Header.Set("X-Telegram-Bot-Api-Secret-Token", "bot-secret")
+	TelegramWebhookHandler(nil, "fallback", &r)(w, req)
+	if w.Code != http.StatusOK || m.calls != 1 {
+		t.Fatalf("status=%d calls=%d", w.Code, m.calls)
 	}
 }

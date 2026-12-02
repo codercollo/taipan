@@ -15,6 +15,14 @@ type TelegramFileProvider interface {
 }
 
 type TelegramBot struct{ ID, TenantID, OwnerID string }
+type TelegramBotCredentials struct {
+	Bot            TelegramBot
+	EncryptedToken []byte
+	WebhookSecret  string
+}
 type TelegramBotRegistry interface {
 	Resolve(context.Context, string) (TelegramBot, error)
+}
+type SecureTelegramBotRegistry interface {
+	ResolveCredentials(context.Context, string) (TelegramBotCredentials, error)
 }

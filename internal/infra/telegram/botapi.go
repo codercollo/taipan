@@ -7,14 +7,50 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/codercollo/taipan/internal/domain"
+	"github.com/codercollo/taipan/internal/platform/logger"
 	"github.com/codercollo/taipan/internal/transport/bot"
 )
 
 type BotAPI struct {
 	BaseURL, Token string
 	Client         *http.Client
+}
+
+type BotIdentity struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+func (b BotAPI) GetMe(ctx context.Context) (BotIdentity, error) {
+	var result struct {
+		OK          bool        `json:"ok"`
+		Description string      `json:"description"`
+		Result      BotIdentity `json:"result"`
+	}
+	if err := b.callResult(ctx, "getMe", nil, &result); err != nil {
+		return BotIdentity{}, err
+	}
+	if !result.OK {
+		return BotIdentity{}, fmt.Errorf("telegram getMe failed: %s", result.Description)
+	}
+	return result.Result, nil
+}
+
+func (b BotAPI) SetWebhook(ctx context.Context, url, secret string) error {
+	return b.callJSON(ctx, "setWebhook", map[string]any{"url": url, "secret_token": secret})
+}
+
+func (b BotAPI) SendPhoto(ctx context.Context, chatID int64, fileID, caption string, keyboard bot.Keyboard, protect bool) error {
+	return b.callJSON(ctx, "sendPhoto", map[string]any{"chat_id": chatID, "photo": fileID, "caption": caption, "reply_markup": keyboardPayload(keyboard), "protect_content": protect})
+}
+func (b BotAPI) SendVideo(ctx context.Context, chatID int64, fileID, caption string, keyboard bot.Keyboard, protect bool) error {
+	return b.callJSON(ctx, "sendVideo", map[string]any{"chat_id": chatID, "video": fileID, "caption": caption, "reply_markup": keyboardPayload(keyboard), "protect_content": protect})
+}
+func (b BotAPI) SendDocument(ctx context.Context, chatID int64, fileID, caption string, keyboard bot.Keyboard, protect bool) error {
+	return b.callJSON(ctx, "sendDocument", map[string]any{"chat_id": chatID, "document": fileID, "caption": caption, "reply_markup": keyboardPayload(keyboard), "protect_content": protect})
 }
 
 type inlineKeyboard struct {
@@ -46,11 +82,13 @@ func (b BotAPI) SendMessage(ctx context.Context, chatID int64, text string, keyb
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	logger.FromContext(ctx).Info("telegram Bot API call", "method", "sendMessage", "status", resp.StatusCode, "duration_ms", time.Since(started).Seconds()*1000)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("telegram sendMessage returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
@@ -62,6 +100,7 @@ func (b BotAPI) SendMessage(ctx context.Context, chatID int64, text string, keyb
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return err
 	}
+	logger.FromContext(ctx).Info("telegram Bot API response", "method", "sendMessage", "ok", result.OK, "description", result.Description)
 	if !result.OK {
 		return fmt.Errorf("telegram sendMessage failed: %s", result.Description)
 	}
@@ -96,6 +135,7 @@ func (b BotAPI) callJSON(ctx context.Context, method string, body any) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -112,10 +152,39 @@ func (b BotAPI) callJSON(ctx context.Context, method string, body any) error {
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return err
 	}
+	logger.FromContext(ctx).Info("telegram Bot API call", "method", method, "status", resp.StatusCode, "duration_ms", time.Since(started).Seconds()*1000, "ok", result.OK, "description", result.Description)
 	if !result.OK {
 		return fmt.Errorf("telegram %s failed: %s", method, result.Description)
 	}
 	return nil
+}
+
+func (b BotAPI) callResult(ctx context.Context, method string, body any, dst any) error {
+	client := b.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	base := strings.TrimRight(b.BaseURL, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/bot%s/%s", base, b.Token, method), strings.NewReader(string(payload)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	started := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	logger.FromContext(ctx).Info("telegram Bot API call", "method", method, "status", resp.StatusCode, "duration_ms", time.Since(started).Seconds()*1000)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("telegram %s returned %s", method, resp.Status)
+	}
+	return json.NewDecoder(resp.Body).Decode(dst)
 }
 
 func (b BotAPI) Download(ctx context.Context, file domain.TelegramFile) (io.ReadCloser, error) {
@@ -128,6 +197,7 @@ func (b BotAPI) Download(ctx context.Context, file domain.TelegramFile) (io.Read
 	if err != nil {
 		return nil, err
 	}
+	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -143,6 +213,7 @@ func (b BotAPI) Download(ctx context.Context, file domain.TelegramFile) (io.Read
 	if err = json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, err
 	}
+	logger.FromContext(ctx).Info("telegram Bot API call", "method", "getFile", "status", resp.StatusCode, "duration_ms", time.Since(started).Seconds()*1000, "ok", result.OK, "description", result.Description)
 	if !result.OK || result.Result.FilePath == "" {
 		return nil, fmt.Errorf("telegram getFile failed: %s", result.Description)
 	}

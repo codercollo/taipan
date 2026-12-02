@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/codercollo/taipan/internal/domain"
@@ -11,7 +12,8 @@ import (
 type PaymentRepo struct{ DB *sql.DB }
 
 func (r PaymentRepo) Create(ctx context.Context, p domain.Payment) (domain.Payment, error) {
-	row := r.DB.QueryRowContext(ctx, `INSERT INTO payments(tenant_id,viewer_id,provider,provider_ref,status,amount_minor,currency,external_reference,checkout_request_id) VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5,$6,$7,$8,$9) RETURNING id::text`, p.TenantID, p.ViewerID, p.Provider, p.ProviderReference, p.Status, p.AmountMinor, p.Currency, p.ExternalReference, p.CheckoutRequestID)
+	snapshot, _ := json.Marshal(p.PriceSnapshot)
+	row := r.DB.QueryRowContext(ctx, `INSERT INTO payments(tenant_id,viewer_id,provider,provider_ref,status,amount_minor,currency,external_reference,checkout_request_id,price_snapshot,coupon_id) VALUES($1,NULLIF($2,'')::uuid,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,'')::uuid) RETURNING id::text`, p.TenantID, p.ViewerID, p.Provider, p.ProviderReference, p.Status, p.AmountMinor, p.Currency, p.ExternalReference, p.CheckoutRequestID, snapshot, p.CouponID)
 	if err := row.Scan(&p.ID); err != nil {
 		return domain.Payment{}, err
 	}
@@ -29,7 +31,9 @@ func (r PaymentRepo) ByExternalReference(ctx context.Context, ref string) (domai
 }
 func (r PaymentRepo) get(ctx context.Context, where string, arg string) (domain.Payment, error) {
 	var p domain.Payment
-	err := r.DB.QueryRowContext(ctx, `SELECT id::text,tenant_id::text,COALESCE(viewer_id::text,''),provider,provider_ref,status,amount_minor,currency,COALESCE(ledger_txn_id::text,''),COALESCE(external_reference,''),COALESCE(checkout_request_id,'') FROM payments WHERE `+where, arg).Scan(&p.ID, &p.TenantID, &p.ViewerID, &p.Provider, &p.ProviderReference, &p.Status, &p.AmountMinor, &p.Currency, &p.LedgerTxnID, &p.ExternalReference, &p.CheckoutRequestID)
+	var snapshot []byte
+	err := r.DB.QueryRowContext(ctx, `SELECT id::text,tenant_id::text,COALESCE(viewer_id::text,''),provider,provider_ref,status,amount_minor,currency,COALESCE(ledger_txn_id::text,''),COALESCE(external_reference,''),COALESCE(checkout_request_id,''),price_snapshot,COALESCE(coupon_id::text,'') FROM payments WHERE `+where, arg).Scan(&p.ID, &p.TenantID, &p.ViewerID, &p.Provider, &p.ProviderReference, &p.Status, &p.AmountMinor, &p.Currency, &p.LedgerTxnID, &p.ExternalReference, &p.CheckoutRequestID, &snapshot, &p.CouponID)
+	_ = json.Unmarshal(snapshot, &p.PriceSnapshot)
 	if err == sql.ErrNoRows {
 		return domain.Payment{}, fmt.Errorf("payment not found")
 	}

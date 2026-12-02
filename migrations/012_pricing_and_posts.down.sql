@@ -1,0 +1,7 @@
+ALTER TABLE payments DROP COLUMN IF EXISTS coupon_id;
+DROP TABLE IF EXISTS deliveries;
+DROP TABLE IF EXISTS posts;
+DROP TABLE IF EXISTS price_audit;
+DROP TABLE IF EXISTS coupon_redemptions;
+DROP TABLE IF EXISTS coupons;
+DROP TABLE IF EXISTS price_plans;

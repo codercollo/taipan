@@ -46,7 +46,7 @@ func (p *PayHero) Collect(ctx context.Context, req domain.CollectRequest) (domai
 	if !out.Success || out.Reference == "" {
 		return domain.ProviderReference{}, fmt.Errorf("payhero rejected payment: status=%s", out.Status)
 	}
-	return domain.ProviderReference{Reference: out.Reference, CheckoutRequestID: out.CheckoutRequestID}, nil
+	return domain.ProviderReference{Provider: "payhero", Reference: out.Reference, CheckoutRequestID: out.CheckoutRequestID}, nil
 }
 
 func (p *PayHero) Status(ctx context.Context, ref domain.ProviderReference) (domain.ProviderStatus, error) {
